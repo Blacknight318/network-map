@@ -17,7 +17,7 @@ class PathTests(unittest.TestCase):
 
     def test_frozen_state_is_adjacent_to_executable(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             with patch.object(sys, 'frozen', True, create=True), patch.object(sys, 'executable', str(root / 'network-map')):
                 self.assertEqual(state_root(), root)
                 self.assertNotEqual(asset_root(), state_root())
