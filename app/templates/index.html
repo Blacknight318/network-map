@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Network Map</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header><h1>Network Map</h1><p>Read-only Cisco evidence graph · loopback-only</p></header>
+  <main>
+    <section class="toolbar" aria-label="Graph controls">
+      <label>Run <select id="runs"><option value="">No runs available</option></select></label>
+      <button id="refresh" type="button">Refresh</button>
+      <span id="status" role="status"></span>
+    </section>
+    <section class="content">
+      <div class="graph-panel"><svg id="graph" viewBox="0 0 900 540" role="img" aria-label="Network topology graph"></svg></div>
+      <article id="report" class="report" aria-live="polite"><p>Select a switch node to view its Markdown report.</p></article>
+    </section>
+    <details>
+      <summary>Credential profiles (stored encrypted at rest)</summary>
+      <form id="credentials">
+        <label>Profile <select name="name"><option value="primary">Primary</option><option value="secondary">Secondary</option></select></label>
+        <label>Username <input name="username" autocomplete="username" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <label>Enable secret <input name="enable_secret" type="password" autocomplete="off"></label>
+        <button>Save encrypted profile</button>
+      </form>
+      <p id="credential-status"></p>
+    </details>
+  </main>
+  <script src="/static/graph.js"></script>
+</body>
+</html>
