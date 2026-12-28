@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import stat
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,7 +45,7 @@ class CredentialStore:
         return sqlite3.connect(self.path)
 
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             conn.execute("""CREATE TABLE IF NOT EXISTS credential_profiles (
                 name TEXT PRIMARY KEY,
                 encrypted_payload BLOB NOT NULL,
@@ -59,13 +60,13 @@ class CredentialStore:
             raise ValueError("username and password are required")
         plaintext = json.dumps({"username": profile.username, "password": profile.password, "enable_secret": profile.enable_secret}).encode()
         encrypted = self._fernet.encrypt(plaintext)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             conn.execute("""INSERT INTO credential_profiles(name, encrypted_payload)
                 VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET encrypted_payload=excluded.encrypted_payload,
                 updated_at=CURRENT_TIMESTAMP""", (profile.name, encrypted))
 
     def get(self, name: str) -> CredentialProfile | None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             row = conn.execute("SELECT encrypted_payload FROM credential_profiles WHERE name=?", (name,)).fetchone()
         if row is None:
             return None
@@ -76,11 +77,11 @@ class CredentialStore:
         return CredentialProfile(name, data["username"], data["password"], data.get("enable_secret", ""))
 
     def configured_profiles(self) -> list[str]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             return [row[0] for row in conn.execute("SELECT name FROM credential_profiles ORDER BY name")]
 
     def raw_payload(self, name: str) -> bytes | None:
         """Testing/diagnostic helper; never expose through the web API."""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             row = conn.execute("SELECT encrypted_payload FROM credential_profiles WHERE name=?", (name,)).fetchone()
         return None if row is None else bytes(row[0])
