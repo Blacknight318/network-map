@@ -1,0 +1,58 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / Python 3.12
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: Package source
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          # Explicit allowlist: never include local credentials or site state.
+          files = [
+              '.env.example', 'README.md', 'requirements.txt', 'run.py',
+              'app/__init__.py', 'app/collector.py', 'app/credential_store.py',
+              'app/graph.py', 'app/main.py', 'app/reports.py', 'app/settings.py',
+              'app/static/app.css', 'app/static/graph.js', 'app/templates/index.html',
+              'tests/__init__.py', 'tests/test_credential_store.py',
+              'tests/test_reports_graph.py', 'tests/test_settings.py',
+          ]
+          for name in files:
+              path = Path(name)
+              if not path.is_file() or any(part.is_symlink() for part in (path, *path.parents)):
+                  raise RuntimeError(f'Missing or symlinked source: {name}')
+          with ZipFile('network-map-source.zip', 'w', ZIP_DEFLATED) as archive:
+              for name in files:
+                  archive.write(name, name)
+          PY
+      - name: Upload source package
+        uses: actions/upload-artifact@v4
+        with:
+          name: network-map-source-${{ matrix.os }}
+          path: network-map-source.zip
+          if-no-files-found: error

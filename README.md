@@ -30,6 +30,10 @@ Visit `http://127.0.0.1:8789`. Add profile credentials through the local UI/API 
 
 The collector is intentionally IOS/IOS-XE SSH only and runs only `show version` and `show tech-support`, after enable escalation. It does not alter device configuration, CDP/LLDP, SNMP, or switchports. Start with an authorized `/32` pilot.
 
+## GitHub Actions
+
+The repository includes workflows for CodeQL scanning and Linux/Windows build and test jobs. GitHub must have Code Scanning enabled for CodeQL uploads; if using the included advanced CodeQL workflow, do not enable a conflicting default setup. Workflow results are available after the project is pushed to GitHub.
+
 ## Tests
 
 ```bash
