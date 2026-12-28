@@ -14,13 +14,14 @@ from .credential_store import CredentialProfile, CredentialStore
 from .graph import load_graph
 from .reports import markdown_to_safe_html, report_path
 from .settings import Settings
+from .paths import asset_root, state_root
 
-ROOT = Path(__file__).resolve().parents[1]
-settings = Settings.load(ROOT)
+ASSET_ROOT = asset_root()
+settings = Settings.load(state_root())
 settings.data_dir.mkdir(parents=True, exist_ok=True)
 settings.runs_dir.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="Network Map", docs_url=None, redoc_url=None)
-app.mount("/static", StaticFiles(directory=ROOT / "app" / "static"), name="static")
+app.mount("/static", StaticFiles(directory=ASSET_ROOT / "app" / "static"), name="static")
 
 
 class ProfileInput(BaseModel):
@@ -64,7 +65,7 @@ def health() -> dict:
 
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
-    return (ROOT / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    return (ASSET_ROOT / "app" / "templates" / "index.html").read_text(encoding="utf-8")
 
 
 @app.get("/api/runs")

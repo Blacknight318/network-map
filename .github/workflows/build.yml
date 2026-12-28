@@ -35,12 +35,13 @@ jobs:
 
           # Explicit allowlist: never include local credentials or site state.
           files = [
-              '.env.example', 'README.md', 'requirements.txt', 'run.py',
+              '.env.example', 'README.md', 'requirements.txt', 'requirements-build.txt',
+              'network-map.spec', 'run.py',
               'app/__init__.py', 'app/collector.py', 'app/credential_store.py',
-              'app/graph.py', 'app/main.py', 'app/reports.py', 'app/settings.py',
+              'app/graph.py', 'app/main.py', 'app/paths.py', 'app/reports.py', 'app/settings.py',
               'app/static/app.css', 'app/static/graph.js', 'app/templates/index.html',
               'tests/__init__.py', 'tests/test_credential_store.py',
-              'tests/test_reports_graph.py', 'tests/test_settings.py',
+              'tests/test_paths.py', 'tests/test_reports_graph.py', 'tests/test_settings.py',
           ]
           for name in files:
               path = Path(name)

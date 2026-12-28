@@ -1,0 +1,101 @@
+name: Native packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Run tests
+        run: python -m unittest discover -v
+      - name: Build one-folder executable
+        run: python -m PyInstaller --noconfirm --clean network-map.spec
+      - name: Smoke test a staged copy and create archive
+        shell: python
+        run: |
+          import json
+          import os
+          import shutil
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          source = Path('dist/network-map').resolve()
+          shutil.copyfile('.env.example', source / '.env.example')
+          temporary = Path(os.environ['RUNNER_TEMP'])
+          staged = temporary / 'network-map-smoke' / 'network-map'
+          shutil.copytree(source, staged)
+          executable = staged / ('network-map.exe' if os.name == 'nt' else 'network-map')
+          log_path = temporary / 'network-map-smoke.log'
+          with log_path.open('w+', encoding='utf-8') as log:
+              process = subprocess.Popen([str(executable)], cwd=staged, stdout=log, stderr=subprocess.STDOUT)
+              try:
+                  deadline = time.monotonic() + 45
+                  while True:
+                      if process.poll() is not None:
+                          raise RuntimeError(f'Executable exited with code {process.returncode}')
+                      try:
+                          with urllib.request.urlopen('http://127.0.0.1:8789/health', timeout=2) as response:
+                              health = json.load(response)
+                          if health.get('status') != 'ok':
+                              raise RuntimeError(f'Unexpected health response: {health}')
+                          break
+                      except (urllib.error.URLError, TimeoutError, ConnectionError):
+                          if time.monotonic() >= deadline:
+                              raise RuntimeError('Executable did not become healthy within 45 seconds')
+                          time.sleep(0.5)
+                  with urllib.request.urlopen('http://127.0.0.1:8789/', timeout=5) as response:
+                      html = response.read().decode('utf-8')
+                      if response.status != 200 or '<html' not in html.lower():
+                          raise RuntimeError('Index did not return an HTML page')
+                  if process.poll() is not None:
+                      raise RuntimeError('Executable exited during smoke test')
+              except Exception:
+                  log.flush()
+                  log.seek(0)
+                  print(log.read())
+                  raise
+              finally:
+                  if process.poll() is None:
+                      process.terminate()
+                      try:
+                          process.wait(timeout=10)
+                      except subprocess.TimeoutExpired:
+                          process.kill()
+                          process.wait(timeout=10)
+          # Archive only the original pristine build, never the smoke-test copy.
+          archive = Path('artifacts') / 'network-map-${{ matrix.platform }}'
+          archive.parent.mkdir(exist_ok=True)
+          archive_format = 'zip' if os.name == 'nt' else 'gztar'
+          shutil.make_archive(str(archive), archive_format, root_dir=source.parent, base_dir=source.name)
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: network-map-${{ matrix.platform }}
+          path: artifacts/network-map-${{ matrix.platform }}.*
+          if-no-files-found: error
