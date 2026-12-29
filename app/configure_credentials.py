@@ -8,10 +8,10 @@ from .paths import state_root
 from .settings import Settings
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile', choices=('primary', 'secondary'))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not sys.stdin.isatty():
         parser.error('an interactive terminal is required')
     try:

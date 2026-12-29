@@ -26,7 +26,7 @@ export NETWORK_MAP_FERNET_KEY="$(.venv/bin/python -c 'from cryptography.fernet i
 .venv/bin/python run.py
 ```
 
-Visit `http://127.0.0.1:8789`. Configure credentials on the host using the interactive command `.venv/bin/python -m app.configure_credentials primary` (or `secondary`) with the same environment key as the service. The web interface cannot set credentials. The key must be retained in an OS secret manager or provided through the service manager, not copied into a project file. See [deployment security](DEPLOYMENT-SECURITY.md) before any network exposure. The credential command requires a source installation; the native bundle does not include this command.
+Visit `http://127.0.0.1:8789`. Configure credentials on the host using the interactive command `.venv/bin/python -m app.configure_credentials primary` (or `secondary`) with the same environment key as the service. The web interface cannot set credentials. The key must be retained in an OS secret manager or provided through the service manager, not copied into a project file. See [deployment security](DEPLOYMENT-SECURITY.md) before any network exposure. The native bundle also supports credential enrollment as described below.
 
 Refresh asks for authorization and starts collection in the background. A shared lock in the configured data directory prevents simultaneous collections from server processes using that directory. The previous map remains available if collection fails or no device is reachable; partial collections are published with a warning. After an interrupted process, status recovery recognizes an already published run; otherwise it reports interruption and refresh can retry. This relies on intact status files and a trusted local filesystem, not power-loss durability. Device report names include the management IP to avoid hostname collisions. Neighbor names matching multiple collected devices remain unresolved neighbor nodes. The device worker limit remains configurable up to five.
 
@@ -59,6 +59,16 @@ py -m venv .venv-build
 Distribute the entire `dist/network-map` directory, not just the executable. Extract it to a private, writable directory, run the executable, and visit `http://127.0.0.1:8789`; leave its console open and use Ctrl+C to stop it. The executable contains its Python runtime, so end users do not need Python installed. Linux binaries depend on system compatibility (including glibc); build on an appropriately old compatible Linux baseline. Windows packaging instructions have not been tested here.
 
 Bundled templates and static assets are read from the internal application directory; writable state is **next to the executable**, regardless of the launch working directory. Copy `.env.example` from the source tree to `.env` there and edit the authorized scope; on Unix use `chmod 600 .env`. Without `.env`, the scope defaults to `127.0.0.1/32`. Relative paths in `.env` resolve against the executable directory (absolute paths are also supported). Default state is `data/` (including `credentials.sqlite3` and verified `known_hosts`) and `runs/`. Configure appropriate OS permissions, particularly on Windows where Unix mode checks do not apply. Supply `NETWORK_MAP_FERNET_KEY` in the launch process environment using a secure secret manager; do not bundle it or put it in `.env`. Treat reports, credentials database, and host keys as sensitive. Before upgrading or rebuilding, back up and preserve `.env`, `data/` and `runs/`; PyInstaller's `--noconfirm` can replace the distribution directory. Never distribute a populated state directory as a clean build.
+
+For an air-gapped Linux host, build on a compatible system, transfer the entire unpopulated onedir bundle and `.env.example` using approved removable media, verify the transfer per site policy, then set up `.env` in the executable directory. No Python or package installation is needed on the destination. Under the service account, supply the **same retained** `NETWORK_MAP_FERNET_KEY` from your approved secret manager to each enrollment and server process, then run interactively:
+
+```sh
+./network-map configure-credentials primary
+./network-map configure-credentials secondary  # if needed
+./network-map
+```
+
+Use the executable in the same deployment directory for enrollment and service; both resolve the same `.env` and data directory regardless of the current working directory. Usernames are echoed; passwords and enable secrets are prompted without echo and must not be passed as arguments. Enrollment requires a terminal and verifies existing profiles can be decrypted before overwriting one. Invalid or missing keys fail; do not generate a fresh key at each launch. Retain the original key securely and back it up separately from the database; losing it makes existing profiles unrecoverable. Keep keys and populated state off the transfer bundle. Environment variables can be exposed to privileged processes: use your site's service-manager/secret-manager protections. On Windows use `network-map.exe configure-credentials primary` (or `secondary`); Windows packaging and enrollment have not been tested here.
 
 ## Current initial scope
 
