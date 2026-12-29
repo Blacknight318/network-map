@@ -19,7 +19,7 @@ class PathSecurityTests(unittest.TestCase):
         self.run = self.runs / 'run-1'
         self.reports = self.run / 'reports'
         self.reports.mkdir(parents=True)
-        (self.reports / 'switch-1.md').write_text('# Switch\n', encoding='utf-8')
+        (self.reports / 'switch-1.md').write_bytes(b'# Switch\n')
         self.outside = self.root / 'outside'
         self.outside.mkdir()
         (self.outside / 'switch-1.md').write_text('SECRET', encoding='utf-8')
