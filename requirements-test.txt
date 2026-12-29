@@ -1,3 +1,4 @@
 # Starlette TestClient uses httpx or httpx2 depending on the resolved Starlette version.
 httpx>=0.28,<1
 httpx2>=2,<3
+pytest>=8,<10

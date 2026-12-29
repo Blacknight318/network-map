@@ -12,6 +12,8 @@ A loopback-only, read-only Cisco discovery application. It scans only the CIDR e
 - Collection is blocked unless an API caller sends the exact confirmation phrase `I AUTHORIZE READ ONLY COLLECTION`.
 - At most five devices are contacted concurrently, regardless of `.env` value.
 
+On Linux, report and graph retrieval open each directory component without following symlinks and read only regular files through the opened descriptor; report and graph symlinks are rejected, including links to other in-tree files. On Windows and other platforms, the compatibility path checks are not race-resistant: protect state directories from modification by untrusted users. On all platforms, use a private, trusted state directory and protect its ancestors and report and graph files from untrusted modification (including hard links, mount changes, and in-place writes); descriptor-based traversal does not prevent these attacks. A configured runs path is resolved at startup, and its resolved components must not subsequently be replaced by symlinks.
+
 ## Setup
 
 ```bash
@@ -24,7 +26,11 @@ export NETWORK_MAP_FERNET_KEY="$(.venv/bin/python -c 'from cryptography.fernet i
 .venv/bin/python run.py
 ```
 
-Visit `http://127.0.0.1:8789`. Add profile credentials through the local UI/API only after confirming the local process has the environment key. The key must be retained in an OS secret manager or provided through the service manager, not copied into a project file.
+Visit `http://127.0.0.1:8789`. Configure credentials on the host using the interactive command `.venv/bin/python -m app.configure_credentials primary` (or `secondary`) with the same environment key as the service. The web interface cannot set credentials. The key must be retained in an OS secret manager or provided through the service manager, not copied into a project file. See [deployment security](DEPLOYMENT-SECURITY.md) before any network exposure. The credential command requires a source installation; the native bundle does not include this command.
+
+Refresh asks for authorization and starts collection in the background. A shared lock in the configured data directory prevents simultaneous collections from server processes using that directory. The previous map remains available if collection fails or no device is reachable; partial collections are published with a warning. After an interrupted process, status recovery recognizes an already published run; otherwise it reports interruption and refresh can retry. This relies on intact status files and a trusted local filesystem, not power-loss durability. Device report names include the management IP to avoid hostname collisions. Neighbor names matching multiple collected devices remain unresolved neighbor nodes. The device worker limit remains configurable up to five.
+
+API clients must send the existing confirmation phrase to `POST /api/collect`; it now returns HTTP 202 when started or 409 if another job holds the lock. Poll `GET /api/collect/status` for `running`, `completed` (with `run_id` and per-device results), or `failed`. All processes must share the same data directory on a filesystem supporting advisory locks.
 
 ## Native one-folder bundles
 
@@ -66,4 +72,6 @@ The repository includes workflows for CodeQL scanning and Linux/Windows build an
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m pip install -r requirements-test.txt
+.venv/bin/python -m pytest -q
 ```

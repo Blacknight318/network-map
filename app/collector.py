@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import ipaddress
 import json
 import re
 import socket
@@ -18,6 +19,11 @@ from .reports import hostname_from_show_version, render_report, safe_slug
 from .settings import Settings
 
 PROMPT = re.compile(r"(?:^|\n)[^\r\n]*[>#]\s*$")
+
+
+def report_stem(hostname: str, ip: str) -> str:
+    # The address suffix is reversible and unique even when names slug identically.
+    return f"{safe_slug(hostname)[:120].rstrip('.-') or 'device'}--{ipaddress.ip_address(ip).packed.hex()}"
 
 
 @dataclass
@@ -94,7 +100,7 @@ class ReadOnlyCollector:
             raw_dir, reports_dir = run_dir / "raw", run_dir / "reports"
             raw_dir.mkdir(parents=True, exist_ok=True)
             reports_dir.mkdir(parents=True, exist_ok=True)
-            stem = safe_slug(hostname or ip)
+            stem = report_stem(hostname or ip, ip)
             (raw_dir / f"{stem}.txt").write_text(show_tech, encoding="utf-8")
             (reports_dir / f"{stem}.md").write_text(report, encoding="utf-8")
             return DeviceStatus(ip, "reachable", selected.name, hostname)
@@ -107,16 +113,23 @@ class ReadOnlyCollector:
                 client.close()
 
     def collect(self) -> tuple[str, list[DeviceStatus]]:
-        run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
+        run_id = getattr(self, 'run_id', None) or (datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8])
         run_dir = self.settings.runs_dir / run_id
         run_dir.mkdir(parents=True, mode=0o700)
         targets = self.settings.targets()
         statuses: list[DeviceStatus] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.settings.max_parallel_jobs) as pool:
-            futures = [pool.submit(self.collect_device, ip, run_dir) for ip in targets]
+            futures = {pool.submit(self.collect_device, ip, run_dir): ip for ip in targets}
             for future in concurrent.futures.as_completed(futures):
-                statuses.append(future.result())
+                try:
+                    statuses.append(future.result())
+                except Exception as exc:
+                    statuses.append(DeviceStatus(futures[future], 'collection_failed', detail=type(exc).__name__))
         statuses.sort(key=lambda status: status.ip)
         (run_dir / "status.json").write_text(json.dumps([asdict(status) for status in statuses], indent=2), encoding="utf-8")
-        build_graph(run_dir / "reports", run_dir / "topology.json")
+        if not any(status.state == "reachable" for status in statuses):
+            raise RuntimeError("No devices collected")
+        temporary_graph = run_dir / "topology.json.tmp"
+        build_graph(run_dir / "reports", temporary_graph)
+        temporary_graph.replace(run_dir / "topology.json")
         return run_id, statuses

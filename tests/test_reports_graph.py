@@ -14,6 +14,21 @@ class ReportGraphTests(unittest.TestCase):
         self.assertIn('&lt;img', rendered)
         self.assertNotIn('<script>', rendered)
 
+    def test_neighbor_resolves_unique_name_but_not_ambiguous_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp)
+            reports = run / 'reports'
+            reports.mkdir()
+            (reports / 'a--01.md').write_text('# a\nDevice ID: b\nInterface: x, Port ID: y\n')
+            (reports / 'b--02.md').write_text('# b\n')
+            graph = build_graph(reports, run / 'topology.json')
+            self.assertEqual(graph['edges'][0]['target'], 'b--02')
+            (reports / 'b--03.md').write_text('# b\n')
+            graph = build_graph(reports, run / 'topology.json')
+            target = graph['edges'][0]['target']
+            self.assertNotIn(target, ('b--02', 'b--03'))
+            self.assertEqual(next(n for n in graph['nodes'] if n['id'] == target)['kind'], 'neighbor')
+
     def test_graph_and_report_path(self):
         with tempfile.TemporaryDirectory() as temp:
             run = Path(temp)

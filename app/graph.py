@@ -4,21 +4,25 @@ import json
 import re
 from pathlib import Path
 
-from .reports import safe_slug
-
 _NEIGHBOR = re.compile(r"Device ID:\s*(?P<device>[^\r\n]+).*?Interface:\s*(?P<local>[^,\r\n]+),.*?Port ID.*?:\s*(?P<remote>[^\r\n]+)", re.IGNORECASE | re.DOTALL)
 
 
 def build_graph(reports_dir: Path, topology_path: Path) -> dict:
     nodes, edges, seen_edges = [], [], set()
+    reports = []
+    by_name = {}
     for report in sorted(reports_dir.glob("*.md")):
         content = report.read_text(encoding="utf-8", errors="replace")
         node_id = report.stem
         name = content.splitlines()[0][2:] if content.startswith("# ") else node_id
+        reports.append((node_id, content))
+        by_name.setdefault(name, []).append(node_id)
         nodes.append({"id": node_id, "label": name, "kind": "switch", "report_id": node_id})
+    for node_id, content in reports:
         for match in _NEIGHBOR.finditer(content):
             neighbor = match.group("device").strip()
-            neighbor_id = safe_slug(neighbor)
+            matches = by_name.get(neighbor, [])
+            neighbor_id = matches[0] if len(matches) == 1 else f"neighbor-{neighbor.encode('utf-8').hex()}"
             key = tuple(sorted((node_id, neighbor_id)))
             if key in seen_edges:
                 continue

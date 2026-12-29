@@ -18,17 +18,7 @@
       <div class="graph-panel"><svg id="graph" viewBox="0 0 900 540" role="img" aria-label="Network topology graph"></svg></div>
       <article id="report" class="report" aria-live="polite"><p>Select a switch node to view its Markdown report.</p></article>
     </section>
-    <details>
-      <summary>Credential profiles (stored encrypted at rest)</summary>
-      <form id="credentials">
-        <label>Profile <select name="name"><option value="primary">Primary</option><option value="secondary">Secondary</option></select></label>
-        <label>Username <input name="username" autocomplete="username" required></label>
-        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-        <label>Enable secret <input name="enable_secret" type="password" autocomplete="off"></label>
-        <button>Save encrypted profile</button>
-      </form>
-      <p id="credential-status"></p>
-    </details>
+    <p>Credential profiles are configured on the host, not through the web interface.</p>
   </main>
   <script src="/static/graph.js"></script>
 </body>

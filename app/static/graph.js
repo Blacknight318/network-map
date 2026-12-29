@@ -3,6 +3,7 @@
   const svg = document.querySelector('#graph');
   const report = document.querySelector('#report');
   const status = document.querySelector('#status');
+  const refresh = document.querySelector('#refresh');
   const ns = 'http://www.w3.org/2000/svg';
   let activeRun = '';
   const element = (tag, attrs = {}) => { const e = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([k,v]) => e.setAttribute(k, v)); return e; };
@@ -38,10 +39,28 @@
     try { status.textContent='Loading report…'; const data=await json(`/api/runs/${encodeURIComponent(activeRun)}/reports/${encodeURIComponent(nodeId)}`); report.replaceChildren(); const actions=document.createElement('div'); actions.className='report-actions'; const download=document.createElement('a'); download.href=`/api/runs/${encodeURIComponent(activeRun)}/reports/${encodeURIComponent(nodeId)}/download`; download.textContent='Download Markdown'; actions.append(download); report.append(actions); const content=document.createElement('div'); appendSafeReport(content, data.html); report.append(content); status.textContent=''; }
     catch(err) { report.textContent=`Report unavailable: ${err.message}`; status.textContent=''; }
   }
-  async function loadGraph() { if (!activeRun) return; status.textContent='Loading graph…'; try { renderGraph(await json(`/api/runs/${encodeURIComponent(activeRun)}/graph`)); status.textContent=''; } catch(err) { clearGraph(); status.textContent=`Graph unavailable: ${err.message}`; } }
-  async function loadRuns() { const entries=await json('/api/runs'); runs.replaceChildren(); if (!entries.length) { runs.append(new Option('No runs available','')); activeRun=''; clearGraph(); return; } entries.forEach(entry=>runs.append(new Option(entry.id,entry.id))); activeRun=runs.value; await loadGraph(); }
-  runs.addEventListener('change',()=>{activeRun=runs.value; report.replaceChildren(); const prompt=document.createElement('p'); prompt.textContent='Select a switch node to view its Markdown report.'; report.append(prompt);loadGraph();});
-  document.querySelector('#refresh').addEventListener('click',()=>loadRuns().catch(e=>status.textContent=e.message));
-  document.querySelector('#credentials').addEventListener('submit', async event => { event.preventDefault(); const form=new FormData(event.currentTarget); const payload=Object.fromEntries(form.entries()); const message=document.querySelector('#credential-status'); try { await json('/api/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); event.currentTarget.reset(); message.textContent='Encrypted profile saved.'; } catch(err) { message.textContent=`Unable to save: ${err.message}`; } });
-  loadRuns().catch(err=>status.textContent=`Unable to load runs: ${err.message}`);
+  async function loadGraph(runId) { if (!runId) return; const graph=await json(`/api/runs/${encodeURIComponent(runId)}/graph`); renderGraph(graph); activeRun=runId; runs.value=runId; report.textContent='Select a switch node to view its Markdown report.'; }
+  async function loadRuns(selected) { const entries=await json('/api/runs'); runs.replaceChildren(); if (!entries.length) { runs.append(new Option('No runs available','')); activeRun=''; clearGraph(); return; } entries.forEach(entry=>runs.append(new Option(entry.id,entry.id))); const id=selected || activeRun || entries[0].id; await loadGraph(id); }
+  runs.addEventListener('change',()=>{const selected=runs.value; loadGraph(selected).catch(e=>{runs.value=activeRun;status.textContent=`Graph unavailable: ${e.message}`;});});
+  let pollTimer, lastCompleted;
+  async function pollRefresh() {
+    clearTimeout(pollTimer);
+    try {
+      const job=await json('/api/collect/status');
+      if (job.state==='running') { refresh.disabled=true; status.textContent='Collecting network data…'; }
+      else {
+        refresh.disabled=false;
+        if (job.state==='completed' && job.run_id !== lastCompleted) { await loadRuns(job.run_id); lastCompleted=job.run_id; const failed=job.devices.filter(d=>d.state!=='reachable').length; status.textContent=failed ? `Refresh complete; ${failed} device(s) failed.` : 'Refresh complete.'; }
+        else if (job.state==='failed') status.textContent=job.error;
+      }
+    } catch (err) { status.textContent=`Refresh status unavailable: ${err.message}; retrying…`; }
+    finally { pollTimer=setTimeout(pollRefresh, 2000); }
+  }
+  refresh.addEventListener('click', async ()=>{
+    if (!window.confirm('Authorize read-only collection from the configured management targets?')) return;
+    refresh.disabled=true; clearTimeout(pollTimer);
+    try { await json('/api/collect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'I AUTHORIZE READ ONLY COLLECTION'})}); await pollRefresh(); }
+    catch(e) { refresh.disabled=false; status.textContent=`Unable to start refresh: ${e.message}`; if (e.message==='collection already running') await pollRefresh(); }
+  });
+  loadRuns().then(pollRefresh).catch(err=>{status.textContent=`Unable to load runs: ${err.message}`; pollRefresh();});
 })();
