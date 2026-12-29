@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import stat
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -62,6 +65,21 @@ def selected_report(run_id: str, node_id: str) -> Path:
         raise HTTPException(status_code=400, detail="invalid report identifier") from exc
 
 
+def read_report(run_id: str, node_id: str) -> tuple[bytes, str]:
+    path = selected_report(run_id, node_id)
+    try:
+        # Avoid opening an obvious non-file (including a FIFO). The subsequent
+        # descriptor check is authoritative for the object actually opened.
+        if not path.is_file():
+            raise FileNotFoundError
+        with path.open("rb") as report_file:
+            if not stat.S_ISREG(os.fstat(report_file.fileno()).st_mode):
+                raise FileNotFoundError
+            return report_file.read(), path.name
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="report not found") from exc
+
+
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "bind": "loopback-only", "max_concurrent_jobs": settings.max_parallel_jobs}
@@ -90,19 +108,17 @@ def graph(run_id: str) -> dict:
 
 @app.get("/api/runs/{run_id}/reports/{node_id}")
 def report(run_id: str, node_id: str) -> dict:
-    path = selected_report(run_id, node_id)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="report not found")
-    markdown = path.read_text(encoding="utf-8", errors="replace")
+    content, _ = read_report(run_id, node_id)
+    markdown = content.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     return {"id": node_id, "markdown": markdown, "html": markdown_to_safe_html(markdown)}
 
 
 @app.get("/api/runs/{run_id}/reports/{node_id}/download")
-def download_report(run_id: str, node_id: str) -> FileResponse:
-    path = selected_report(run_id, node_id)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="report not found")
-    return FileResponse(path, filename=path.name, media_type="text/markdown")
+def download_report(run_id: str, node_id: str) -> Response:
+    content, filename = read_report(run_id, node_id)
+    quoted = quote(filename)
+    disposition = f"attachment; filename*=utf-8''{quoted}" if quoted != filename else f'attachment; filename="{filename}"'
+    return Response(content, media_type="text/markdown", headers={"Content-Disposition": disposition})
 
 
 @app.post("/api/credentials", status_code=204)

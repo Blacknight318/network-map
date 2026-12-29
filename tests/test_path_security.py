@@ -42,13 +42,33 @@ class PathSecurityTests(unittest.TestCase):
         response = self.client.get('/api/runs/run-1/reports/switch-1/download')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text, '# Switch\n')
+        self.assertEqual(response.headers['content-disposition'], 'attachment; filename="switch-1.md"')
         self.assertEqual(self.client.get('/api/runs/run-1/reports/missing').status_code, 404)
+        self.assertEqual(self.client.get('/api/runs/run-1/reports/missing/download').status_code, 404)
 
     def test_invalid_identifiers(self):
         for value in ('../secret', '.', '..', 'x/y', 'x\\y', '/tmp/a', 'a\x00b'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 report_path(self.reports, value)
         self.assertEqual(self.client.get('/api/runs/run-1/reports/%2e%2e%5csecret').status_code, 400)
+        self.assertEqual(self.client.get('/api/runs/run-1/reports/%2e%2e%5csecret/download').status_code, 400)
+
+    def test_download_preserves_bytes_and_view_replaces_invalid_utf8(self):
+        (self.reports / 'switch-1.md').write_bytes(b'raw\xff\r\n')
+        base = '/api/runs/run-1/reports/switch-1'
+        self.assertEqual(self.client.get(base + '/download').content, b'raw\xff\r\n')
+        self.assertEqual(self.client.get(base).json()['markdown'], 'raw\ufffd\n')
+
+    def test_directory_and_dangling_link_not_served(self):
+        (self.reports / 'switch-1.md').unlink()
+        (self.reports / 'switch-1.md').mkdir()
+        base = '/api/runs/run-1/reports/switch-1'
+        for suffix in ('', '/download'):
+            self.assertEqual(self.client.get(base + suffix).status_code, 404)
+        (self.reports / 'switch-1.md').rmdir()
+        self.make_symlink(self.reports / 'switch-1.md', self.outside / 'missing.md')
+        for suffix in ('', '/download'):
+            self.assertNotEqual(self.client.get(base + suffix).status_code, 200)
 
     def test_report_file_symlink_escape(self):
         (self.reports / 'switch-1.md').unlink()
@@ -57,6 +77,15 @@ class PathSecurityTests(unittest.TestCase):
             response = self.client.get('/api/runs/run-1/reports/switch-1' + suffix)
             self.assertNotEqual(response.status_code, 200)
             self.assertNotIn('SECRET', response.text)
+
+    def test_report_file_symlink_to_other_in_tree_file(self):
+        (self.reports / 'switch-1.md').unlink()
+        (self.reports / 'other.md').write_text('other report', encoding='utf-8')
+        self.make_symlink(self.reports / 'switch-1.md', self.reports / 'other.md')
+        for suffix in ('', '/download'):
+            response = self.client.get('/api/runs/run-1/reports/switch-1' + suffix)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('other report', response.text)
 
     def test_reports_directory_symlink_escape(self):
         (self.reports / 'switch-1.md').unlink()
