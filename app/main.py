@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from .collector import ReadOnlyCollector
 from .credential_store import CredentialProfile, CredentialStore
 from .graph import load_graph
-from .reports import markdown_to_safe_html, report_path
+from .reports import markdown_to_safe_html, report_path, safe_slug
 from .settings import Settings
 from .paths import asset_root, state_root
 
@@ -43,11 +43,15 @@ def credential_store() -> CredentialStore:
 
 
 def run_dir(run_id: str) -> Path:
-    if not run_id or Path(run_id).name != run_id:
+    if not run_id or safe_slug(run_id) != run_id:
         raise HTTPException(status_code=400, detail="invalid run identifier")
-    path = (settings.runs_dir / run_id).resolve()
-    if settings.runs_dir.resolve() not in path.parents or not path.is_dir():
-        raise HTTPException(status_code=404, detail="run not found")
+    try:
+        root = settings.runs_dir.resolve()
+        path = (root / run_id).resolve()
+        if path.parent != root or not path.is_dir():
+            raise HTTPException(status_code=404, detail="run not found")
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=404, detail="run not found") from exc
     return path
 
 
@@ -75,7 +79,13 @@ def runs() -> list[dict]:
 
 @app.get("/api/runs/{run_id}/graph")
 def graph(run_id: str) -> dict:
-    return load_graph(run_dir(run_id))
+    directory = run_dir(run_id)
+    try:
+        if (directory / "topology.json").resolve().parent != directory:
+            raise HTTPException(status_code=404, detail="graph not found")
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=404, detail="graph not found") from exc
+    return load_graph(directory)
 
 
 @app.get("/api/runs/{run_id}/reports/{node_id}")

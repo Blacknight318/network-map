@@ -50,7 +50,14 @@ def markdown_to_safe_html(markdown: str) -> str:
 def report_path(reports_dir: Path, node_id: str) -> Path:
     if not node_id or safe_slug(node_id) != node_id:
         raise ValueError("invalid report identifier")
-    candidate = (reports_dir / f"{node_id}.md").resolve()
-    if reports_dir.resolve() not in candidate.parents:
-        raise ValueError("invalid report identifier")
+    # Anchor the reports directory to its run, not to its own resolved target:
+    # otherwise a reports/ symlink can make an outside directory look trusted.
+    try:
+        run_root = reports_dir.parent.resolve()
+        reports_root = reports_dir.resolve()
+        candidate = (reports_dir / f"{node_id}.md").resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("invalid report path") from exc
+    if reports_root.parent != run_root or candidate.parent != reports_root:
+        raise ValueError("invalid report path")
     return candidate

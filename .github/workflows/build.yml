@@ -23,7 +23,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt -r requirements-test.txt
       - name: Run tests
         run: python -m unittest discover -s tests -v
       - name: Package source
@@ -35,13 +35,13 @@ jobs:
 
           # Explicit allowlist: never include local credentials or site state.
           files = [
-              '.env.example', 'README.md', 'requirements.txt', 'requirements-build.txt',
+              '.env.example', 'README.md', 'requirements.txt', 'requirements-build.txt', 'requirements-test.txt',
               'network-map.spec', 'run.py',
               'app/__init__.py', 'app/collector.py', 'app/credential_store.py',
               'app/graph.py', 'app/main.py', 'app/paths.py', 'app/reports.py', 'app/settings.py',
               'app/static/app.css', 'app/static/graph.js', 'app/templates/index.html',
               'tests/__init__.py', 'tests/test_credential_store.py',
-              'tests/test_paths.py', 'tests/test_reports_graph.py', 'tests/test_settings.py',
+              'tests/test_paths.py', 'tests/test_path_security.py', 'tests/test_reports_graph.py', 'tests/test_settings.py',
           ]
           for name in files:
               path = Path(name)
