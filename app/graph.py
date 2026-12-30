@@ -57,7 +57,7 @@ def _name(name):
 
 def _port(port):
     p = re.sub(r'\s+', '', port).casefold()
-    for long, short in [('tengigabitethernet', 'te'), ('fortygigabitethernet', 'fo'), ('hundredgigabitethernet', 'hu'), ('gigabitethernet', 'gi'), ('fastethernet', 'fa'), ('ethernet', 'eth')]:
+    for long, short in [('twentyfivegigabitethernet', 'twe'), ('twentyfivegige', 'twe'), ('tengigabitethernet', 'te'), ('fortygigabitethernet', 'fo'), ('hundredgigabitethernet', 'hu'), ('gigabitethernet', 'gi'), ('fastethernet', 'fa'), ('port-channel', 'po'), ('ethernet', 'eth')]:
         if p.startswith(long):
             return short + p[len(long):]
     return p

@@ -32,6 +32,10 @@ Refresh asks for authorization and starts collection in the background. A shared
 
 API clients must send the existing confirmation phrase to `POST /api/collect`; it now returns HTTP 202 when started or 409 if another job holds the lock. Poll `GET /api/collect/status` for `running`, `completed` (with `run_id` and per-device results), or `failed`. All processes must share the same data directory on a filesystem supporting advisory locks.
 
+## Potential port conflicts
+
+The map checks saved schema-v2 observation records across the entire run, including when filters hide devices. It warns when one report-backed device/port has multiple distinct complete peer/port claims and shows report IDs and line numbers. This is advisory: shared media, logical interfaces and LAG, stale or one-sided observations, duplicate identities, and parser limitations can produce multiple claims; none are discarded or identified as the correct cable. Unknown ports are skipped; unresolved and neighbor-only identities may refer to the same device, so this is not an exhaustive physical-cabling check. Older graphs without observation provenance cannot be checked and are marked accordingly. Existing graphs are not rewritten or re-parsed. Newly collected graphs normalize TwentyFiveGigE/Twe and Port-channel/Po when pairing reciprocal records.
+
 ## Reading a map
 
 The map displays all saved nodes and relationships at once using a local force layout. Drag a node to reposition it; drag the background to pan, use the mouse wheel to zoom, or use Fit map. Search matches device names; connected and unlinked filters classify devices by whether the saved graph has any observed link. Filters combine with neighbor focus, so clear them to broaden the view. Select a node with the mouse or keyboard, then use Focus selected and Expand neighbors to reveal successive hops, or Exit focus to return. Reset view clears filters, selection, and focus and recomputes the layout. Select a collected device and choose Open report for a dismissible dialog with Markdown download. Relationships are observations, not verified cabling. Layout positions are temporary and are not saved.
