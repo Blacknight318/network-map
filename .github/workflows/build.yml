@@ -27,30 +27,8 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
       - name: Package source
-        shell: bash
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from zipfile import ZIP_DEFLATED, ZipFile
-
-          # Explicit allowlist: never include local credentials or site state.
-          files = [
-              '.env.example', 'README.md', 'requirements.txt', 'requirements-build.txt', 'requirements-test.txt',
-              'network-map.spec', 'run.py',
-              'app/__init__.py', 'app/collector.py', 'app/credential_store.py',
-              'app/graph.py', 'app/main.py', 'app/paths.py', 'app/reports.py', 'app/settings.py',
-              'app/static/app.css', 'app/static/graph.js', 'app/templates/index.html',
-              'tests/__init__.py', 'tests/test_credential_store.py',
-              'tests/test_paths.py', 'tests/test_path_security.py', 'tests/test_reports_graph.py', 'tests/test_settings.py',
-          ]
-          for name in files:
-              path = Path(name)
-              if not path.is_file() or any(part.is_symlink() for part in (path, *path.parents)):
-                  raise RuntimeError(f'Missing or symlinked source: {name}')
-          with ZipFile('network-map-source.zip', 'w', ZIP_DEFLATED) as archive:
-              for name in files:
-                  archive.write(name, name)
-          PY
+        # Include tracked app and test files, but never untracked local state.
+        run: python tools/package_source.py
       - name: Upload source package
         uses: actions/upload-artifact@v4
         with:
