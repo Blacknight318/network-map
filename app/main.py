@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
 import sys
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from . import overlay
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -18,6 +20,7 @@ from .graph import load_graph
 from .reports import markdown_to_safe_html, report_path, safe_slug
 from .settings import Settings
 from .paths import asset_root, state_root
+from .mac_search import normalize as normalize_mac, observations as mac_observations
 
 ASSET_ROOT = asset_root()
 settings = Settings.load(state_root())
@@ -30,6 +33,7 @@ refresh_manager = RefreshManager(settings)
 
 class CollectInput(BaseModel):
     confirmation: str
+    include_tech_support: bool = False
 
 
 def credential_store() -> CredentialStore:
@@ -175,11 +179,92 @@ def graph(run_id: str) -> dict:
     return load_graph(directory)
 
 
+def graph_digest(topology: dict) -> str:
+    return hashlib.sha256(json.dumps(topology, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+
+
+@app.get("/api/runs/{run_id}/overlay")
+def get_overlay(run_id: str) -> dict:
+    if not sys.platform.startswith('linux'):
+        raise HTTPException(501, 'editing requires Linux')
+    topology = graph(run_id)  # Validate run identifier and existence.
+    try:
+        with overlay.open_run(settings.runs_dir, run_id) as fd:
+            current = overlay.read(fd)
+            digest = graph_digest(topology)
+            if current['revision'] == 0:
+                current['graph_digest'] = digest
+            elif current.get('graph_digest') != digest:
+                raise HTTPException(409, 'topology changed; manual edits need review')
+            return current
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, 'overlay unavailable') from exc
+
+
+@app.put("/api/runs/{run_id}/overlay")
+async def put_overlay(run_id: str, request: Request) -> dict:
+    if not sys.platform.startswith('linux'):
+        raise HTTPException(501, 'editing requires Linux')
+    # A non-simple request and strict origin check prevent cross-site writes.
+    if urlsplit(str(request.base_url)).hostname not in {'localhost', '127.0.0.1', '::1'} or request.headers.get('origin') != str(request.base_url).rstrip('/') or request.headers.get('x-map-edit') != '1' or request.headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
+        raise HTTPException(403, 'same-origin edit required')
+    topology = graph(run_id)
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > overlay.MAX_BYTES:
+            raise HTTPException(413, 'overlay too large')
+    try:
+        value = json.loads(body)
+        overlay.validate(value, topology)
+        if value['graph_digest'] != graph_digest(topology):
+            raise HTTPException(409, 'topology changed; manual edits need review')
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400, 'invalid overlay') from exc
+    try:
+        with overlay.locked_run(settings.runs_dir, run_id) as fd:
+            # Recheck after waiting; external topology writers do not take this lock.
+            if value['graph_digest'] != graph_digest(graph(run_id)):
+                raise HTTPException(409, 'topology changed; manual edits need review')
+            current = overlay.read(fd)
+            if value['revision'] != current['revision'] or (current['revision'] and current.get('graph_digest') != value['graph_digest']):
+                raise HTTPException(409, 'overlay changed in another session; reload before saving')
+            value['revision'] += 1
+            overlay.write(fd, value)
+            return value
+    except (OSError, ValueError, KeyError) as exc:
+        raise HTTPException(500, 'overlay unavailable') from exc
+
+
 @app.get("/api/runs/{run_id}/reports/{node_id}")
 def report(run_id: str, node_id: str) -> dict:
     content, _ = read_report(run_id, node_id)
     markdown = content.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     return {"id": node_id, "markdown": markdown, "html": markdown_to_safe_html(markdown)}
+
+
+@app.get('/api/runs/{run_id}/mac')
+def mac_lookup(run_id: str, address: str) -> dict:
+    try:
+        normalized = normalize_mac(address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail='invalid MAC address') from exc
+    topology = graph(run_id)
+    found, missing = [], []
+    for node in topology.get('nodes', []):
+        report_id = node.get('report_id')
+        if not report_id:
+            continue
+        try:
+            content, _ = read_report(run_id, report_id)
+        except HTTPException:
+            missing.append(report_id)
+            continue
+        for item in mac_observations(content.decode('utf-8', 'replace'), address, report_id):
+            item['switch'] = node.get('label', report_id)
+            found.append(item)
+    return {'mac': normalized, 'observations': found, 'unreadable_reports': missing,
+            'notice': 'Observations are not proof of direct attachment; missing or unsupported tables may be incomplete.'}
 
 
 @app.get("/api/runs/{run_id}/reports/{node_id}/download")
@@ -205,6 +290,6 @@ def collect(request: CollectInput) -> dict:
     if request.confirmation != "I AUTHORIZE READ ONLY COLLECTION":
         raise HTTPException(status_code=400, detail="explicit read-only confirmation is required")
     store = credential_store()
-    if not refresh_manager.start(store):
+    if not refresh_manager.start(store, request.include_tech_support):
         raise HTTPException(status_code=409, detail="collection already running")
     return {"state": "running"}

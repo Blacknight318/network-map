@@ -15,8 +15,11 @@ def hostname_from_show_version(text: str, fallback: str) -> str:
     return match.group(1) if match else fallback
 
 
-def render_report(*, management_ip: str, hostname: str, show_version: str, show_tech: str, run_id: str) -> str:
-    return f"""# {hostname}\n\n- **Management IP:** `{management_ip}`\n- **Run:** `{run_id}`\n- **Collection:** read-only SSH\n- **Commands:** `show version`, `show tech-support`\n\n## Show version\n\n```text\n{show_version.rstrip()}\n```\n\n## Show tech-support\n\n```text\n{show_tech.rstrip()}\n```\n"""
+def render_report(*, management_ip: str, hostname: str, show_version: str, show_tech: str = '', run_id: str, commands=None) -> str:
+    if commands is None:
+        commands = [('show version', show_version), ('show tech-support', show_tech)]
+    header = f"# {hostname}\n\n- **Management IP:** `{management_ip}`\n- **Run:** `{run_id}`\n- **Collection:** read-only SSH\n\n"
+    return header + ''.join(f"## {name.capitalize()}\n\n```text\n{text.rstrip()}\n```\n\n" for name, text in commands)
 
 
 def markdown_to_safe_html(markdown: str) -> str:

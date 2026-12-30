@@ -74,24 +74,25 @@ class RefreshManager:
                     lock.close()
         return status
 
-    def start(self, store):
+    def start(self, store, include_tech_support=False):
         lock = self._lock()
         if lock is None:
             return False
         try:
             run_id = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ-') + uuid.uuid4().hex
             self._write({'state': 'running', 'run_id': run_id})
-            thread = threading.Thread(target=self._run, args=(store, lock, run_id), daemon=True)
+            thread = threading.Thread(target=self._run, args=(store, lock, run_id, include_tech_support), daemon=True)
             thread.start()
         except Exception:
             lock.close()
             raise
         return True
 
-    def _run(self, store, lock, run_id):
+    def _run(self, store, lock, run_id, include_tech_support=False):
         try:
             collector = ReadOnlyCollector(self.settings, store)
             collector.run_id = run_id
+            collector.include_tech_support = include_tech_support
             run_id, statuses = collector.collect()
             self._write({'state': 'completed', 'run_id': run_id,
                          'devices': [status.__dict__ for status in statuses]})

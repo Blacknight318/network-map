@@ -9,7 +9,9 @@ from pathlib import Path
 
 _DEVICE = re.compile(r"^\s*Device ID:\s*(\S.*?)\s*$", re.I)
 _PORTS = re.compile(r"^\s*Interface:\s*([^,\r\n]*),\s*Port ID(?:\s*\([^\r\n)]*\))?:\s*(.*?)\s*$", re.I)
-_IP = re.compile(r"^\s*IP(?:v4)? address:\s*(\S+)", re.I)
+_IP = re.compile(r"^\s*(?:IP(?:v4)? address|IP|IPv4):\s*(\S+)", re.I)
+_LLDP_LOCAL = re.compile(r"^\s*Local (?:Intf|Interface):\s*(.*?)\s*$", re.I)
+_LLDP_FIELD = re.compile(r"^\s*(System Name|Chassis id|Port id):\s*(.*?)\s*$", re.I)
 _MANAGEMENT = re.compile(r"^- \*\*Management IP:\*\*\s*`([^`]+)`", re.M)
 _BOUNDARY = re.compile(r"^\s*(?:-{4,}|#{1,2}\s|`{3}|[^\s#]+[#>]\s*(?:show\s|$))", re.I)
 
@@ -17,6 +19,12 @@ _BOUNDARY = re.compile(r"^\s*(?:-{4,}|#{1,2}\s|`{3}|[^\s#]+[#>]\s*(?:show\s|$))"
 def records(content: str):
     record = None
     for line_no, line in enumerate(content.splitlines(), 1):
+        local = _LLDP_LOCAL.match(line)
+        if local:
+            if record:
+                yield record
+            record = {'name': '', 'ips': [], 'local': local.group(1), 'remote': '', 'line': line_no, 'protocol': 'lldp'}
+            continue
         match = _DEVICE.match(line)
         if match:
             if record:
@@ -29,6 +37,15 @@ def records(content: str):
                 record = None
             continue
         if record:
+            field = _LLDP_FIELD.match(line) if record.get('protocol') == 'lldp' else None
+            if field:
+                key, value = field.group(1).lower(), field.group(2).strip()
+                if key == 'system name' and value and value.lower() not in ('not advertised', 'not available'):
+                    record['name'] = value
+                elif key == 'chassis id':
+                    record['chassis'] = value
+                elif key == 'port id' and value.lower() not in ('not advertised', 'not available'):
+                    record['remote'] = value
             match = _IP.match(line)
             if match:
                 try:
@@ -86,6 +103,8 @@ def build_graph(reports_dir: Path, topology_path: Path) -> dict:
     pending = []
     for source, content in reports:
         for r in records(content):
+            if not r['name']:
+                r['name'] = r.get('chassis') or '(unknown LLDP neighbor)'
             name = _name(r['name'])
             name_ip = None
             try:
@@ -115,7 +134,7 @@ def build_graph(reports_dir: Path, topology_path: Path) -> dict:
                 target = 'neighbor-' + hashlib.sha256(identity.encode()).hexdigest()[:24]
                 if not any(n['id'] == target for n in nodes):
                     nodes.append({'id': target, 'label': r['name'], 'kind': 'neighbor', 'resolution': resolution, 'report_id': None})
-            obs = {'report_id': source, 'line': r['line'], 'neighbor': r['name'], 'management_ips': r['ips'], 'local_port': r['local'], 'remote_port': r['remote'], 'resolution': resolution}
+            obs = {'report_id': source, 'line': r['line'], 'neighbor': r['name'], 'management_ips': r['ips'], 'local_port': r['local'], 'remote_port': r['remote'], 'resolution': resolution, 'protocol': r.get('protocol', 'cdp')}
             pending.append({'source': source, 'target': target, 'local': r['local'], 'remote': r['remote'], 'observation': obs})
     # Pair only opposite complete observations with the same collected endpoints and ports.
     used = set()

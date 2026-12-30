@@ -19,7 +19,8 @@ from .hostkeys import PersistentTOFU
 from .reports import hostname_from_show_version, render_report, safe_slug
 from .settings import Settings
 
-PROMPT = re.compile(r"(?:^|\n)[^\r\n]*[>#]\s*$")
+PROMPT = re.compile(r"(?:^|\n)([^\s\r\n#>]+[>#])[ \t]*\r?$")
+DENIED = re.compile(r"^\s*(?:%\s*)?(?:Invalid input|Incomplete command|Ambiguous command|Unknown command|Error\b|Authorization failed|Authorization denied|Command authorization failed|Permission denied|Access denied|Not authorized|Insufficient privileges|You are not authorized)", re.I | re.M)
 
 
 def report_stem(hostname: str, ip: str) -> str:
@@ -34,6 +35,11 @@ class DeviceStatus:
     profile: str | None = None
     hostname: str | None = None
     detail: str | None = None
+    commands: list | None = None
+
+
+FOCUSED_COMMANDS = ('show version', 'show cdp neighbors detail', 'show lldp neighbors detail',
+                    'show interfaces status', 'show interfaces trunk', 'show mac address-table')
 
 
 class ReadOnlyCollector:
@@ -57,11 +63,19 @@ class ReadOnlyCollector:
         while time.monotonic() < deadline:
             if channel.recv_ready():
                 output += channel.recv(65535).decode("utf-8", "replace")
-                if PROMPT.search(output):
+                match = PROMPT.search(output)
+                known = getattr(channel, '_collector_prompt', None)
+                if match and (not known and not command or match.group(1) == known or
+                              (known and command == 'enable' and match.group(1) == known[:-1] + '#')):
+                    channel._collector_prompt = match.group(1)
+                    return output
+                if command == 'enable' and re.search(r'(?i)password:\s*$', output):
                     return output
             else:
                 time.sleep(0.1)
-        raise TimeoutError(f"command timed out: {command}")
+        exc = TimeoutError('command timed out')
+        exc.output = output
+        raise exc
 
     def _connect_profile(self, ip: str, profile: CredentialProfile) -> paramiko.SSHClient:
         client = self._client()
@@ -95,20 +109,52 @@ class ReadOnlyCollector:
             channel = client.invoke_shell(width=240, height=1000)
             channel.settimeout(1.0)
             self._run_command(channel, "", timeout=15)
-            show_version = self._run_command(channel, "show version", timeout=45)
-            hostname = hostname_from_show_version(show_version, ip)
             if selected.enable_secret:
-                self._run_command(channel, "enable", timeout=15)
-                self._run_command(channel, selected.enable_secret, timeout=15)
-            show_tech = self._run_command(channel, "show tech-support", timeout=600)
-            report = render_report(management_ip=ip, hostname=hostname, show_version=show_version, show_tech=show_tech, run_id=run_dir.name)
-            raw_dir, reports_dir = run_dir / "raw", run_dir / "reports"
+                enable_output = self._run_command(channel, 'enable', timeout=15)
+                if re.search(r'(?i)password:\s*$', enable_output):
+                    # Enable can change the prompt suffix from > to #.
+                    previous = getattr(channel, '_collector_prompt', '')
+                    if previous.endswith('>'):
+                        channel._collector_prompt = previous[:-1] + '#'
+                    self._run_command(channel, selected.enable_secret, timeout=15)
+            # Disable pagination only for this shell; this does not change config.
+            paging = self._run_command(channel, 'terminal length 0', timeout=15)
+            if DENIED.search(paging) or '--More--' in paging:
+                return DeviceStatus(ip, 'collection_failed', selected.name, detail='paging_disable_failed', commands=[{'command': 'terminal length 0', 'outcome': 'unsupported_or_denied', 'duration_seconds': 0}])
+            commands = list(FOCUSED_COMMANDS)
+            if getattr(self, 'include_tech_support', False):
+                commands.append('show tech-support')
+            outcomes, evidence = [], []
+            broken = False
+            for command in commands:
+                if broken:
+                    outcomes.append({'command': command, 'outcome': 'skipped_after_transport_failure', 'duration_seconds': 0})
+                    continue
+                started = time.monotonic()
+                try:
+                    output = self._run_command(channel, command, timeout=600 if command == 'show tech-support' else 45)
+                    invalid = bool(DENIED.search(output)) or '--More--' in output
+                    outcome = 'unsupported_or_denied' if invalid else 'success'
+                    evidence.append((command, output))
+                except (TimeoutError, paramiko.SSHException, OSError) as exc:
+                    outcome = 'timeout' if isinstance(exc, TimeoutError) else 'transport_error'
+                    if getattr(exc, 'output', ''):
+                        evidence.append((command, exc.output))
+                    broken = True  # Never issue another command on a desynchronized shell.
+                outcomes.append({'command': command, 'outcome': outcome, 'duration_seconds': round(time.monotonic() - started, 3)})
+            show_version = evidence[0][1] if evidence and evidence[0][0] == 'show version' else ''
+            version_ok = bool(show_version and outcomes[0]['outcome'] == 'success' and re.search(r'\buptime is\b', show_version, re.I))
+            hostname = hostname_from_show_version(show_version, ip) if version_ok else ip
+            report = render_report(management_ip=ip, hostname=hostname, show_version=show_version, run_id=run_dir.name, commands=evidence)
+            raw_dir, reports_dir = run_dir / 'raw', run_dir / 'reports'
             raw_dir.mkdir(parents=True, exist_ok=True)
             reports_dir.mkdir(parents=True, exist_ok=True)
             stem = report_stem(hostname or ip, ip)
-            (raw_dir / f"{stem}.txt").write_text(show_tech, encoding="utf-8")
-            (reports_dir / f"{stem}.md").write_text(report, encoding="utf-8")
-            return DeviceStatus(ip, "reachable", selected.name, hostname)
+            (raw_dir / f'{stem}.txt').write_text('\n\n'.join(f'## {name}\n{text}' for name, text in evidence), encoding='utf-8')
+            if not version_ok:
+                return DeviceStatus(ip, 'authentication_or_command_failed', selected.name, detail='partial_evidence_in_raw', commands=outcomes)
+            (reports_dir / f'{stem}.md').write_text(report, encoding='utf-8')
+            return DeviceStatus(ip, 'reachable', selected.name, hostname, 'partial' if any(o['outcome'] != 'success' for o in outcomes) else None, outcomes)
         except (TimeoutError, paramiko.SSHException, OSError) as exc:
             return DeviceStatus(ip, "collection_failed", selected.name, detail=exc.__class__.__name__)
         finally:

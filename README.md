@@ -82,7 +82,7 @@ Use the executable in the same deployment directory for enrollment and service; 
 
 ## Current initial scope
 
-The collector is intentionally IOS/IOS-XE SSH only and runs only `show version` and `show tech-support`, after enable escalation. It does not alter device configuration, CDP/LLDP, SNMP, or switchports. Start with an authorized `/32` pilot.
+The collector is intentionally IOS/IOS-XE SSH only. It gathers focused read-only evidence: `show version`, CDP/LLDP neighbor detail, interface status, trunks, and MAC address table. `show tech-support` is optional and potentially slow and sensitive. It does not alter device configuration, CDP/LLDP, SNMP, or switchports. Start with an authorized `/32` pilot. See [focused collection limitations](FOCUSED-COLLECTION.md); native LLDP detail is retained as raw evidence but is not parsed into graph edges.
 
 ## GitHub Actions
 
@@ -95,3 +95,13 @@ The repository includes workflows for CodeQL scanning and Linux/Windows build an
 .venv/bin/python -m pip install -r requirements-test.txt
 .venv/bin/python -m pytest -q
 ```
+
+### Manual map annotations
+
+Treat run directories, their ancestors, topology files and lock files as trusted local state. Do not modify, replace or delete a run or its topology while it is being viewed or edited. Overlay saves recheck the topology after acquiring the editor lock, but external writers do not acquire that lock: changes after the check can still race with a save. The lock and revision protect only cooperating overlay writers, not hostile local processes or filesystem manipulation. Overlay reads do not create lock files.
+
+On Linux, open **Manual map edits** to rename a selected device, hide or restore an observed relationship, add or remove a manual relationship, and save dragged positions. These changes affect this run's display only; save explicitly. Use hide plus a manual link to express a correction. Manual labels are marked and manual links are dashed magenta. They are not evidence. Conflict analysis still uses the entire original topology, including hidden records. Reports and `topology.json` are never changed. Reset view clears saved positions in the pending edits; save to persist that reset.
+
+The run-local `manual-map.json` is a bounded overlay, not a history or audit log. Clear edits and save to revert; there is no per-edit undo/history or user attribution. Concurrent saves use revisions: on conflict, reload to see the other session's edits (unsaved edits will be lost). Overlays are tied to the original graph content: if topology changes externally, the original graph remains viewable but the overlay is not applied or editable until an operator reviews it. Back up and remove the overlay to start afresh; do not treat it as observed data. The state directories must remain trusted and writable only by the operator. Editing is Linux-only; on other systems the original map remains viewable. No server bind or authentication settings are changed.
+
+Security: the service has no built-in authentication and must remain loopback-only on a trusted workstation. Overlay writes require an exact loopback same-origin header, JSON and a custom header. The collection endpoint uses JSON and confirmation but lacks the overlay's explicit origin/host check or a CSRF token; this is not a general authentication or DNS-rebinding defense. Do not expose it to untrusted networks or untrusted local users. Reverse-proxy deployments need separately designed and tested authentication, TLS, host validation and CSRF controls; the overlay write's loopback-only origin check will not work through an arbitrary external origin.

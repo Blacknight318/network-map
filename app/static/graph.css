@@ -9,3 +9,4 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 dialog { width:min(900px,90vw); max-height:85vh; background:#141c24; color:#e9eef3; border:1px solid #627486; border-radius:.4rem; }
 dialog::backdrop { background:#000a; } .dialog-head { display:flex; justify-content:space-between; align-items:center; gap:1rem; position:sticky; top:0; background:#141c24; } .dialog-head h2 { margin:.5rem 0; }
 @media(max-width:600px) { .graph-scroll #graph { min-height:350px; } button { min-height:44px; } }
+.edge.manual-edge { stroke: #d94fdb; stroke-width: 4; stroke-dasharray: 8 5; }
