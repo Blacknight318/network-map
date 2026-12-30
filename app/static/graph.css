@@ -1,0 +1,10 @@
+header, main { max-width:none; }
+.graph-scroll { overflow:hidden; border:1px solid #445564; }
+.graph-scroll #graph { width:100%; height: min(72vh, 850px); min-height:420px; touch-action:none; user-select:none; }
+.node { cursor:pointer; } .node text { font-size:12px; } .node.selected circle { stroke:#ffcf70; stroke-width:5; }
+.node circle { r:32px; } .edge { stroke-width:2; }
+.node.unresolved circle { stroke:#ffcf70; stroke-width:4; stroke-dasharray:5 3; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline:3px solid #ffcf70; outline-offset:2px; }
+dialog { width:min(900px,90vw); max-height:85vh; background:#141c24; color:#e9eef3; border:1px solid #627486; border-radius:.4rem; }
+dialog::backdrop { background:#000a; } .dialog-head { display:flex; justify-content:space-between; align-items:center; gap:1rem; position:sticky; top:0; background:#141c24; } .dialog-head h2 { margin:.5rem 0; }
+@media(max-width:600px) { .graph-scroll #graph { min-height:350px; } button { min-height:44px; } }

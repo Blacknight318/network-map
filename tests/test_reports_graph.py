@@ -3,11 +3,28 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.graph import build_graph, load_graph
+from app.graph import build_graph, load_graph, neighbors
 from app.reports import markdown_to_safe_html, report_path
 
 
 class ReportGraphTests(unittest.TestCase):
+    def test_cdp_record_boundaries(self):
+        sample = '''Device ID: incomplete
+-------------------------
+Device ID: valid
+Entry address(es):
+  IP address: 192.0.2.1
+Interface: GigabitEthernet1/0/1, Port ID (outgoing port): Gi1/0/2
+-------------------------
+Device ID: no-port
+switch# show interfaces
+Interface: wrong, Port ID: wrong
+Device ID: last
+## Other section
+Interface: wrong, Port ID: wrong
+'''
+        self.assertEqual(list(neighbors(sample)), [('valid', 'GigabitEthernet1/0/1', 'Gi1/0/2')])
+
     def test_safe_markdown_escapes_hostile_content(self):
         rendered = markdown_to_safe_html('# device\n\n<script>alert(1)</script>\n\n```text\n<img src=x onerror=alert(1)>\n```')
         self.assertIn('&lt;script&gt;', rendered)

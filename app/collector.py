@@ -15,6 +15,7 @@ import paramiko
 
 from .credential_store import CredentialProfile, CredentialStore
 from .graph import build_graph
+from .hostkeys import PersistentTOFU
 from .reports import hostname_from_show_version, render_report, safe_slug
 from .settings import Settings
 
@@ -44,9 +45,9 @@ class ReadOnlyCollector:
 
     def _client(self) -> paramiko.SSHClient:
         client = paramiko.SSHClient()
-        if self.settings.known_hosts_file.exists():
-            client.load_host_keys(str(self.settings.known_hosts_file))
-        client.set_missing_host_key_policy(paramiko.RejectPolicy())
+        # Always call the policy, including for already pinned hosts, so a new
+        # algorithm cannot bypass checks and concurrent updates are re-read.
+        client.set_missing_host_key_policy(PersistentTOFU(self.settings.known_hosts_file))
         return client
 
     def _run_command(self, channel: paramiko.Channel, command: str, timeout: int = 180) -> str:
@@ -64,9 +65,13 @@ class ReadOnlyCollector:
 
     def _connect_profile(self, ip: str, profile: CredentialProfile) -> paramiko.SSHClient:
         client = self._client()
-        client.connect(ip, port=self.settings.ssh_port, username=profile.username, password=profile.password,
-                       look_for_keys=False, allow_agent=False, timeout=10, banner_timeout=10, auth_timeout=10)
-        return client
+        try:
+            client.connect(ip, port=self.settings.ssh_port, username=profile.username, password=profile.password,
+                           look_for_keys=False, allow_agent=False, timeout=10, banner_timeout=10, auth_timeout=10)
+            return client
+        except BaseException:
+            client.close()
+            raise
 
     def collect_device(self, ip: str, run_dir: Path) -> DeviceStatus:
         # Secondary credentials are attempted only on an authentication failure.
