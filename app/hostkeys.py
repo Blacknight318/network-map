@@ -102,7 +102,7 @@ class PersistentTOFU(paramiko.MissingHostKeyPolicy):
             tmp = None
             try:
                 fd, tmp = tempfile.mkstemp(prefix='.known_hosts-', dir=str(path.parent))
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
                     f.write(original)
                     if original and not original.endswith(('\n', '\r')):
                         f.write('\n')

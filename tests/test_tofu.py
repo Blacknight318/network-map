@@ -90,14 +90,26 @@ class TOFUTest(unittest.TestCase):
             self.assertEqual(Path(str(p) + '.audit').read_text().count('CHANGED'), 4)
 
     def test_existing_contents_preserved(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / 'known_hosts'
-            old = paramiko.RSAKey.generate(1024)
-            original = f'# retained comment\nold {old.get_name()} {old.get_base64()}\n'
-            p.write_text(original)
-            PersistentTOFU(p).missing_host_key(None, 'new', paramiko.RSAKey.generate(1024))
-            self.assertTrue(p.read_text().startswith(original))
-            self.assertEqual(len(paramiko.HostKeys(str(p))), 2)
+        old = paramiko.RSAKey.generate(1024)
+        new = paramiko.RSAKey.generate(1024)
+        real_fdopen = os.fdopen
+
+        def windows_fdopen(fd, mode='r', *args, **kwargs):
+            # Simulate Windows text output translation on any platform.
+            if mode == 'w' and 'newline' not in kwargs:
+                kwargs['newline'] = '\r\n'
+            return real_fdopen(fd, mode, *args, **kwargs)
+
+        for newline in (b'\n', b'\r\n'):
+            with self.subTest(newline=newline), tempfile.TemporaryDirectory() as d:
+                p = Path(d) / 'known_hosts'
+                original = b'# retained comment' + newline + f'old {old.get_name()} {old.get_base64()}'.encode() + newline
+                p.write_bytes(original)
+                with patch('app.hostkeys.os.fdopen', windows_fdopen):
+                    PersistentTOFU(p).missing_host_key(None, 'new', new)
+                result = p.read_bytes()
+                self.assertTrue(result.startswith(original), repr(result[:len(original)]))
+                self.assertEqual(len(paramiko.HostKeys(str(p))), 2)
 
     def test_existing_file_sync_requires_writable_handle(self):
         # Model Windows _commit: read-only handles fail with EBADF.
@@ -165,7 +177,9 @@ class TOFUTest(unittest.TestCase):
                 self.assertEqual(error is None, expected, str(error))
                 self.assertEqual(passwords, ['secret'] if expected else [])
             self.assertIn('CHANGED', Path(str(p) + '.audit').read_text())
-            self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+            # Windows st_mode does not represent or verify the file's ACL.
+            if os.name != 'nt':
+                self.assertEqual(p.stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == '__main__':
