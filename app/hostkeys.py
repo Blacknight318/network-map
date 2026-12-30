@@ -80,7 +80,8 @@ class PersistentTOFU(paramiko.MissingHostKeyPolicy):
             if path.exists():
                 keys.load(str(path))
                 os.chmod(path, 0o600)
-                with path.open('r', encoding='utf-8', newline='') as f:
+                # Windows _commit (os.fsync) requires a writable handle.
+                with path.open('r+', encoding='utf-8', newline='') as f:
                     original = f.read()
                     os.fsync(f.fileno())
                 # Also retry a failed directory sync from a previous enrollment.

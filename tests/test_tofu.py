@@ -1,5 +1,7 @@
 import socket
 import concurrent.futures
+from contextlib import contextmanager
+import errno
 import os
 from unittest.mock import patch
 import tempfile
@@ -96,6 +98,50 @@ class TOFUTest(unittest.TestCase):
             PersistentTOFU(p).missing_host_key(None, 'new', paramiko.RSAKey.generate(1024))
             self.assertTrue(p.read_text().startswith(original))
             self.assertEqual(len(paramiko.HostKeys(str(p))), 2)
+
+    def test_existing_file_sync_requires_writable_handle(self):
+        # Model Windows _commit: read-only handles fail with EBADF.
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'known_hosts'
+            key = paramiko.RSAKey.generate(1024)
+            policy = PersistentTOFU(p)
+            policy.missing_host_key(None, 'host', key)
+            real_open, real_fsync = Path.open, os.fsync
+            open_modes = {}
+            syncs = []
+
+            @contextmanager
+            def tracked_open(path, mode='r', *args, **kwargs):
+                with real_open(path, mode, *args, **kwargs) as f:
+                    open_modes[f.fileno()] = mode
+                    try:
+                        yield f
+                    finally:
+                        del open_modes[f.fileno()]
+
+            def windows_fsync(fd):
+                if fd in open_modes:
+                    syncs.append(open_modes[fd])
+                    if not any(c in open_modes[fd] for c in '+wa'):
+                        raise OSError(errno.EBADF, 'read-only handle')
+                return real_fsync(fd)
+
+            with patch.object(Path, 'open', tracked_open), patch('app.hostkeys.os.fsync', windows_fsync):
+                policy.missing_host_key(None, 'host', key)
+            self.assertEqual(syncs, ['r+'])
+
+    def test_existing_file_sync_failure_is_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'known_hosts'
+            key = paramiko.RSAKey.generate(1024)
+            policy = PersistentTOFU(p)
+            policy.missing_host_key(None, 'host', key)
+            before = p.read_bytes()
+            with patch('app.hostkeys.os.fsync', side_effect=OSError(errno.EIO, 'sync failed')):
+                with self.assertRaises(OSError) as caught:
+                    policy.missing_host_key(None, 'host', key)
+            self.assertEqual(caught.exception.errno, errno.EIO)
+            self.assertEqual(p.read_bytes(), before)
 
     def test_write_failure_closed(self):
         with tempfile.TemporaryDirectory() as d:
